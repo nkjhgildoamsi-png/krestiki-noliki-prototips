@@ -3,175 +3,248 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>X & O – WhatsApp prototips</title>
+  <title>X & O – Pret datoru (1000 varianti)</title>
   <style>
     :root { --size: 96px; --gap: 8px; --bg:#ffffff; --line:#222; }
     html, body { margin:0; background: var(--bg); font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
-    .wrap { max-width: 480px; margin: 24px auto 56px; padding: 0 12px; }
-    h1 { font-size: 20px; margin: 12px 0 4px; }
-    .sub { color:#555; font-size: 14px; margin-bottom: 12px; }
+    .wrap { max-width: 560px; margin: 20px auto 40px; padding: 0 12px; }
+    h1 { font-size: 22px; margin: 12px 0 8px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    select, input[type=text] { padding:10px 12px; font-size:15px; border:1px solid #aaa; border-radius:10px; }
+    button { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 1px solid #333; background:#111; color:#fff; cursor:pointer; }
+    button.secondary { background:#fff; color:#111; }
     .board { width: calc(var(--size)*3 + var(--gap)*2); aspect-ratio: 1 / 1; display:grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); margin: 12px auto; touch-action: manipulation; }
     .cell { background:#fff; border: 3px solid var(--line); display:flex; align-items:center; justify-content:center; font-size: 64px; font-weight: 700; cursor:pointer; user-select:none; height: var(--size); }
     .cell.win { background: #c7f9cc; }
-    .cell:disabled { opacity: .7; cursor: default; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
-    button { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 1px solid #333; background:#111; color:#fff; cursor:pointer; }
-    button.secondary { background:#fff; color:#111; }
-    .status { text-align:center; margin: 10px 0; font-weight:600; }
-    canvas { display:none; }
-    .foot { font-size: 12px; color:#666; text-align:center; margin-top: 16px; }
+    .status { text-align:center; margin: 8px 0; font-weight:600; min-height: 28px;}
+    .muted { color:#666; font-size:12px; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#f5f5f5; padding:2px 6px; border-radius:6px; }
   </style>
+  <link rel="manifest" href="manifest.json">
 </head>
 <body>
   <div class="wrap">
-    <h1>X & O – WhatsApp prototips</h1>
-    <div class="sub">Klikšķini uz lauciņa, lai ieliktu X/O. Pēc gājiena izmanto <b>Dalīties</b> vai <b>Lejupielādēt PNG</b> un sūti bildi čatā atpakaļ.</div>
+    <h1>X & O – Pret datoru (1000 varianti)</h1>
 
-    <div id="board" class="board" role="grid" aria-label="3x3 lauciņš"></div>
-
-    <div class="status" id="status">Gājiens: X</div>
-
-    <div class="row">
-      <button id="shareBtn">Dalīties (WhatsApp/gal.)</button>
-      <button id="dlBtn" class="secondary">Lejupielādēt PNG</button>
-      <button id="resetBtn" class="secondary">Notīrīt</button>
+    <div class="row" style="margin:6px 0;">
+      <label>Grūtība:&nbsp;
+        <select id="level">
+          <option value="easy">Vieglā – nejauši</option>
+          <option value="normal" selected>Normāla – gudra + nejauša</option>
+          <option value="hard">Grūta – perfekts spēlētājs</option>
+          <option value="chaos">CHAOS 1000 – katra partija ar jaunu DNS 😄</option>
+        </select>
+      </label>
+      <label>Sēklas kods:&nbsp;<input id="seed" type="text" placeholder="(pēc izvēles)" maxlength="12"></label>
+      <button id="newBtn" class="secondary">Jauna partija</button>
     </div>
 
-    <canvas id="cnv" width="640" height="640"></canvas>
+    <div class="status" id="status"></div>
+    <div id="board" class="board" role="grid" aria-label="3x3 lauciņš"></div>
 
-    <div class="foot">MVP: nav servera, tāpēc katrs gājiens tiek sūtīts kā bilde. Uzvaras līnija iekrāsojas zaļa.</div>
+    <div class="row" style="justify-content:center; margin-top:8px;">
+      <button id="resetBtn" class="secondary">Notīrīt</button>
+      <button id="swapBtn" class="secondary">Mainīt sākumu (X/O)</button>
+    </div>
+
+    <div class="muted" style="margin-top:10px">Padoms: ievadi <span class="code">seed</span> lai atkartotu konkrētu datora “personību”. Bezmaksas, neizmanto internetu.</div>
   </div>
 
   <script>
+    // ===== util =====
+    function mulberry32(a){ return function(){ var t = a += 0x6D2B79F5; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; } }
+    function strSeed(s){ let h=1779033703^s.length; for(let i=0;i<s.length;i++){ h = Math.imul(h ^ s.charCodeAt(i), 3432918353); h = (h<<13) | (h>>>19); } return h>>>0; }
+    function rndPick(arr, rnd){ return arr[Math.floor(rnd()*arr.length)] }
+
+    // ===== state =====
     const boardEl = document.getElementById('board');
     const statusEl = document.getElementById('status');
-    const shareBtn = document.getElementById('shareBtn');
-    const dlBtn = document.getElementById('dlBtn');
     const resetBtn = document.getElementById('resetBtn');
+    const swapBtn = document.getElementById('swapBtn');
+    const levelSel = document.getElementById('level');
+    const seedInput = document.getElementById('seed');
+    const newBtn = document.getElementById('newBtn');
 
     let cells = Array(9).fill('');
     let turn = 'X';
+    let human = 'X';
     let lock = false;
+    let rnd = mulberry32(12345);
 
-    function _render(){
-      boardEl.innerHTML='';
+    function setSeedFromUI(){
+      const l = levelSel.value;
+      let s = seedInput.value.trim();
+      if(l==='chaos'){ // brand new seed each time
+        s = String(Date.now()) + Math.random().toString(36).slice(2,7);
+      }
+      rnd = mulberry32(strSeed(s||'default-'+l));
+    }
+
+    function newGame(){
+      setSeedFromUI();
+      cells = Array(9).fill('');
+      lock = false;
+      turn = 'X';
+      render();
+      if(human !== 'X') cpuMove(); // CPU starts
+    }
+
+    function render(){
+      boardEl.innerHTML = '';
       for(let i=0;i<9;i++){
         const b = document.createElement('button');
-        b.className='cell';
+        b.className = 'cell';
         b.textContent = cells[i];
-        b.disabled = !!cells[i] || lock;
-        b.addEventListener('click', ()=>move(i));
+        const myTurn = (turn === human);
+        b.disabled = !!cells[i] || lock || !myTurn;
+        b.addEventListener('click', ()=> humanMove(i));
         boardEl.appendChild(b);
       }
-      const w = winner();
-      if(w){ lock=true; statusEl.textContent = `Uzvar: ${w.player}`; highlight(w.combo); }
-      else if(cells.every(v=>v)){ statusEl.textContent = 'Neizšķirts'; lock=true; }
-      else statusEl.textContent = `Gājiens: ${turn}`;
-    }
-
-    function move(i){
-      if(lock || cells[i]) return;
-      cells[i]=turn;
-      turn = (turn==='X')? 'O' : 'X';
-      render();
-    }
-
-    function winner(){
-      const combos = [ [0,1,2],[3,4,5],[6,7,8], [0,3,6],[1,4,7],[2,5,8], [0,4,8],[2,4,6] ];
-      for(const c of combos){
-        const [a,b,d]=c; if(cells[a] && cells[a]===cells[b] && cells[a]===cells[d]) return {player: cells[a], combo:c};
+      const w = winner(cells);
+      if(w){
+        statusEl.textContent = (w.player==='draw' ? 'Neizšķirts' : ('Uzvar: '+w.player));
+        lock = true;
+        if(w.combo){ [...boardEl.children].forEach((el,idx)=>{ if(w.combo.includes(idx)) el.classList.add('win'); }); }
+      } else {
+        statusEl.textContent = `Gājiens: ${turn} • Tu esi ${human}`;
       }
+    }
+
+    function humanMove(i){
+      if(lock || cells[i]) return;
+      if(turn !== human) return;
+      cells[i] = human;
+      turn = other(turn);
+      render();
+      if(!winner(cells)) cpuMove();
+    }
+
+    function other(p){ return p==='X'?'O':'X'; }
+
+    function emptyIdx(c){ const r=[]; for(let i=0;i<9;i++){ if(!c[i]) r.push(i); } return r; }
+
+    function winner(c){
+      const combos = [ [0,1,2],[3,4,5],[6,7,8], [0,3,6],[1,4,7],[2,5,8], [0,4,8],[2,4,6] ];
+      for(const k of combos){
+        const [a,b,d]=k; if(c[a] && c[a]===c[b] && c[a]===c[d]) return {player:c[a], combo:k};
+      }
+      if(c.every(v=>v)) return {player:'draw'};
       return null;
     }
 
-    function highlight(combo){
-      [...boardEl.children].forEach((el,idx)=>{ if(combo.includes(idx)) el.classList.add('win'); });
+    // ===== AI =====
+    function cpuMove(){
+      const lvl = levelSel.value;
+      const cpu = other(human);
+
+      let move;
+      if(lvl==='easy'){
+        move = rndPick(emptyIdx(cells), rnd);
+      }else if(lvl==='hard'){
+        move = bestMoveMinimax(cells, cpu).index;
+      }else if(lvl==='normal'){
+        move = normalAI(cells, cpu, rnd);
+      }else{ // chaos
+        // randomize behavior: sometimes perfect, sometimes trap, sometimes random
+        const roll = rnd();
+        if(roll < 0.33) move = bestMoveMinimax(cells, cpu).index;
+        else if(roll < 0.66) move = normalAI(cells, cpu, rnd);
+        else move = rndPick(emptyIdx(cells), rnd);
+      }
+
+      if(move==null){ return; }
+      cells[move] = cpu;
+      turn = human;
+      render();
     }
 
-    resetBtn.onclick = ()=>{ cells=Array(9).fill(''); turn='X'; lock=false; render(); };
+    // Slightly smart but not perfect AI for 'normal'
+    function normalAI(c, cpu, rnd){
+      const humanP = other(cpu);
+      // 1) Win if possible
+      for(const i of emptyIdx(c)){
+        const t = c.slice(); t[i]=cpu;
+        if(winner(t)?.player===cpu) return i;
+      }
+      // 2) Block if human can win
+      for(const i of emptyIdx(c)){
+        const t = c.slice(); t[i]=humanP;
+        if(winner(t)?.player===humanP) return i;
+      }
+      // 3) Take center if empty
+      if(!c[4]) return 4;
+      // 4) Prefer corners
+      const corners = [0,2,6,8].filter(i=>!c[i]);
+      if(corners.length){ return rndPick(corners, rnd); }
+      // 5) Else random
+      return rndPick(emptyIdx(c), rnd);
+    }
 
-    // Export board to PNG (canvas)
-    function boardToCanvas(){
-      const cnv = document.getElementById('cnv');
-      const ctx = cnv.getContext('2d');
-      const S = 640; cnv.width = cnv.height = S;
-      ctx.fillStyle='#fff'; ctx.fillRect(0,0,S,S);
-      // grid
-      ctx.strokeStyle='#000'; ctx.lineWidth=6;
-      const step=S/3;
-      for(let i=1;i<3;i++){
-        ctx.beginPath(); ctx.moveTo(i*step,0); ctx.lineTo(i*step,S); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(0,i*step); ctx.lineTo(S,i*step); ctx.stroke();
-      }
-      // symbols
-      ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font='bold 200px system-ui, Arial';
-      for(let r=0;r<3;r++){
-        for(let c=0;c<3;c++){
-          const v = cells[r*3+c];
-          if(!v) continue;
-          const x = c*step + step/2;
-          const y = r*step + step/2;
-          ctx.fillStyle = '#000';
-          ctx.fillText(v, x, y);
-        }
-      }
-      // win highlight
-      const w = winner();
+    // Perfect AI via minimax
+    function bestMoveMinimax(c, player){
+      const opp = other(player);
+      const w = winner(c);
       if(w){
-        ctx.strokeStyle = '#2a9d8f'; ctx.lineWidth=16; const [a,b,c]=w.combo;
-        const toXY=(i)=>({x:(i%3)*step+step/2, y:Math.floor(i/3)*step+step/2});
-        const p1=toXY(a), p2=toXY(c);
-        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+        if(w.player===player) return {score: 10};
+        if(w.player===opp)    return {score:-10};
+        if(w.player==='draw') return {score: 0};
       }
-      return cnv;
-    }
-
-    async function shareImage(){
-      const cnv = boardToCanvas();
-      cnv.toBlob(async (blob)=>{
-        const file = new File([blob], 'XO_board.png', {type:'image/png'});
-        if(navigator.canShare && navigator.canShare({ files:[file] })){
-          try{ await navigator.share({ files:[file], title:'X&O gājiens' }); }
-          catch(e){ /* cancelled */ }
-        } else {
-          // Fallback: download
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a'); a.href=url; a.download='XO_board.png'; a.click();
-          URL.revokeObjectURL(url);
-          alert('Bilde lejupielādēta – nosūti WhatsApp čatā.');
-        }
-      }, 'image/png');
-    }
-
-    function downloadPNG(){
-      const cnv = boardToCanvas();
-      const url = cnv.toDataURL('image/png');
-      const a = document.createElement('a'); a.href=url; a.download='XO_board.png'; a.click();
-    }
-
-    shareBtn.onclick = shareImage;
-    dlBtn.onclick = downloadPNG;
-
-    // Deep-link state in URL (optional): #state=XO.. (9 chars of X,O,_)
-    function loadFromHash(){
-      const h = new URL(location.href).hash;
-      const m = h.match(/state=([XO_]{9})/);
-      if(m){
-        const arr = m[1].split('');
-        cells = arr.map(ch=> ch==='_'?'':ch);
-        const x = cells.filter(v=>v==='X').length;
-        const o = cells.filter(v=>v==='O').length;
-        turn = (x<=o)?'X':'O';
+      let best = {score:-Infinity, index:null};
+      for(const i of emptyIdx(c)){
+        const t = c.slice(); t[i]=player;
+        const res = worstReply(t, opp, player, -Infinity, Infinity);
+        if(res.score > best.score) best = {score: res.score, index:i};
       }
+      return best;
     }
-    function saveToHash(){
-      const str = cells.map(v=> v||'_').join('');
-      history.replaceState(null,'', `#state=${str}`);
+    function worstReply(c, player, maxPlayer, alpha, beta){
+      const w = winner(c);
+      if(w){
+        if(w.player===maxPlayer) return {score: 10};
+        if(w.player===other(maxPlayer)) return {score:-10};
+        if(w.player==='draw') return {score: 0};
+      }
+      let best = {score: Infinity};
+      for(const i of emptyIdx(c)){
+        const t = c.slice(); t[i]=player;
+        const res = bestReply(t, other(player), maxPlayer, alpha, beta);
+        if(res.score < best.score) best = {score: res.score};
+        beta = Math.min(beta, res.score);
+        if(beta <= alpha) break;
+      }
+      return best;
     }
-    function render(){ _render(); saveToHash(); }
+    function bestReply(c, player, maxPlayer, alpha, beta){
+      const w = winner(c);
+      if(w){
+        if(w.player===maxPlayer) return {score: 10};
+        if(w.player===other(maxPlayer)) return {score:-10};
+        if(w.player==='draw') return {score: 0};
+      }
+      let best = {score: -Infinity};
+      for(const i of emptyIdx(c)){
+        const t = c.slice(); t[i]=player;
+        const res = worstReply(t, other(player), maxPlayer, alpha, beta);
+        if(res.score > best.score) best = {score: res.score};
+        alpha = Math.max(alpha, res.score);
+        if(beta <= alpha) break;
+      }
+      return best;
+    }
 
-    loadFromHash();
-    render();
+    // UI controls
+    resetBtn.onclick = ()=>{ cells=Array(9).fill(''); lock=false; turn='X'; render(); if(human!=='X') cpuMove(); };
+    swapBtn.onclick  = ()=>{ human = (human==='X'?'O':'X'); newGame(); };
+    newBtn.onclick   = ()=>{ newGame(); };
+    // initial
+    newGame();
   </script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  });
+}
+</script>
 </body>
 </html>
