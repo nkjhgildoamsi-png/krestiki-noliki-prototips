@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="lv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>X & O – WhatsApp prototips</title>
+  <style>
+    :root { --size: 96px; --gap: 8px; --bg:#ffffff; --line:#222; }
+    html, body { margin:0; background: var(--bg); font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    .wrap { max-width: 480px; margin: 24px auto 56px; padding: 0 12px; }
+    h1 { font-size: 20px; margin: 12px 0 4px; }
+    .sub { color:#555; font-size: 14px; margin-bottom: 12px; }
+    .board { width: calc(var(--size)*3 + var(--gap)*2); aspect-ratio: 1 / 1; display:grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); margin: 12px auto; touch-action: manipulation; }
+    .cell { background:#fff; border: 3px solid var(--line); display:flex; align-items:center; justify-content:center; font-size: 64px; font-weight: 700; cursor:pointer; user-select:none; height: var(--size); }
+    .cell.win { background: #c7f9cc; }
+    .cell:disabled { opacity: .7; cursor: default; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+    button { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 1px solid #333; background:#111; color:#fff; cursor:pointer; }
+    button.secondary { background:#fff; color:#111; }
+    .status { text-align:center; margin: 10px 0; font-weight:600; }
+    canvas { display:none; }
+    .foot { font-size: 12px; color:#666; text-align:center; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>X & O – WhatsApp prototips</h1>
+    <div class="sub">Klikšķini uz lauciņa, lai ieliktu X/O. Pēc gājiena izmanto <b>Dalīties</b> vai <b>Lejupielādēt PNG</b> un sūti bildi čatā atpakaļ.</div>
+
+    <div id="board" class="board" role="grid" aria-label="3x3 lauciņš"></div>
+
+    <div class="status" id="status">Gājiens: X</div>
+
+    <div class="row">
+      <button id="shareBtn">Dalīties (WhatsApp/gal.)</button>
+      <button id="dlBtn" class="secondary">Lejupielādēt PNG</button>
+      <button id="resetBtn" class="secondary">Notīrīt</button>
+    </div>
+
+    <canvas id="cnv" width="640" height="640"></canvas>
+
+    <div class="foot">MVP: nav servera, tāpēc katrs gājiens tiek sūtīts kā bilde. Uzvaras līnija iekrāsojas zaļa.</div>
+  </div>
+
+  <script>
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    const shareBtn = document.getElementById('shareBtn');
+    const dlBtn = document.getElementById('dlBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let cells = Array(9).fill('');
+    let turn = 'X';
+    let lock = false;
+
+    function _render(){
+      boardEl.innerHTML='';
+      for(let i=0;i<9;i++){
+        const b = document.createElement('button');
+        b.className='cell';
+        b.textContent = cells[i];
+        b.disabled = !!cells[i] || lock;
+        b.addEventListener('click', ()=>move(i));
+        boardEl.appendChild(b);
+      }
+      const w = winner();
+      if(w){ lock=true; statusEl.textContent = `Uzvar: ${w.player}`; highlight(w.combo); }
+      else if(cells.every(v=>v)){ statusEl.textContent = 'Neizšķirts'; lock=true; }
+      else statusEl.textContent = `Gājiens: ${turn}`;
+    }
+
+    function move(i){
+      if(lock || cells[i]) return;
+      cells[i]=turn;
+      turn = (turn==='X')? 'O' : 'X';
+      render();
+    }
+
+    function winner(){
+      const combos = [ [0,1,2],[3,4,5],[6,7,8], [0,3,6],[1,4,7],[2,5,8], [0,4,8],[2,4,6] ];
+      for(const c of combos){
+        const [a,b,d]=c; if(cells[a] && cells[a]===cells[b] && cells[a]===cells[d]) return {player: cells[a], combo:c};
+      }
+      return null;
+    }
+
+    function highlight(combo){
+      [...boardEl.children].forEach((el,idx)=>{ if(combo.includes(idx)) el.classList.add('win'); });
+    }
+
+    resetBtn.onclick = ()=>{ cells=Array(9).fill(''); turn='X'; lock=false; render(); };
+
+    // Export board to PNG (canvas)
+    function boardToCanvas(){
+      const cnv = document.getElementById('cnv');
+      const ctx = cnv.getContext('2d');
+      const S = 640; cnv.width = cnv.height = S;
+      ctx.fillStyle='#fff'; ctx.fillRect(0,0,S,S);
+      // grid
+      ctx.strokeStyle='#000'; ctx.lineWidth=6;
+      const step=S/3;
+      for(let i=1;i<3;i++){
+        ctx.beginPath(); ctx.moveTo(i*step,0); ctx.lineTo(i*step,S); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0,i*step); ctx.lineTo(S,i*step); ctx.stroke();
+      }
+      // symbols
+      ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font='bold 200px system-ui, Arial';
+      for(let r=0;r<3;r++){
+        for(let c=0;c<3;c++){
+          const v = cells[r*3+c];
+          if(!v) continue;
+          const x = c*step + step/2;
+          const y = r*step + step/2;
+          ctx.fillStyle = '#000';
+          ctx.fillText(v, x, y);
+        }
+      }
+      // win highlight
+      const w = winner();
+      if(w){
+        ctx.strokeStyle = '#2a9d8f'; ctx.lineWidth=16; const [a,b,c]=w.combo;
+        const toXY=(i)=>({x:(i%3)*step+step/2, y:Math.floor(i/3)*step+step/2});
+        const p1=toXY(a), p2=toXY(c);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+      return cnv;
+    }
+
+    async function shareImage(){
+      const cnv = boardToCanvas();
+      cnv.toBlob(async (blob)=>{
+        const file = new File([blob], 'XO_board.png', {type:'image/png'});
+        if(navigator.canShare && navigator.canShare({ files:[file] })){
+          try{ await navigator.share({ files:[file], title:'X&O gājiens' }); }
+          catch(e){ /* cancelled */ }
+        } else {
+          // Fallback: download
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a'); a.href=url; a.download='XO_board.png'; a.click();
+          URL.revokeObjectURL(url);
+          alert('Bilde lejupielādēta – nosūti WhatsApp čatā.');
+        }
+      }, 'image/png');
+    }
+
+    function downloadPNG(){
+      const cnv = boardToCanvas();
+      const url = cnv.toDataURL('image/png');
+      const a = document.createElement('a'); a.href=url; a.download='XO_board.png'; a.click();
+    }
+
+    shareBtn.onclick = shareImage;
+    dlBtn.onclick = downloadPNG;
+
+    // Deep-link state in URL (optional): #state=XO.. (9 chars of X,O,_)
+    function loadFromHash(){
+      const h = new URL(location.href).hash;
+      const m = h.match(/state=([XO_]{9})/);
+      if(m){
+        const arr = m[1].split('');
+        cells = arr.map(ch=> ch==='_'?'':ch);
+        const x = cells.filter(v=>v==='X').length;
+        const o = cells.filter(v=>v==='O').length;
+        turn = (x<=o)?'X':'O';
+      }
+    }
+    function saveToHash(){
+      const str = cells.map(v=> v||'_').join('');
+      history.replaceState(null,'', `#state=${str}`);
+    }
+    function render(){ _render(); saveToHash(); }
+
+    loadFromHash();
+    render();
+  </script>
+</body>
+</html>
